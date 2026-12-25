@@ -5,7 +5,7 @@ from datetime import datetime
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
-IS_MANUAL = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+IS_MANUAL = True
 STATE_FILE = "state.json"
 
 ASSETS = [
