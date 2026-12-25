@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
-
+  push:
 jobs:
   run-bot:
     runs-on: ubuntu-latest
