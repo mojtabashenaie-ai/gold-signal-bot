@@ -1,9 +1,12 @@
 import os
 import json
+import re
 import requests
 from datetime import datetime
 
-TOKEN = (os.environ.get("TELEGRAM_TOKEN") or "").strip()
+_raw = os.environ.get("TELEGRAM_TOKEN") or ""
+_m = re.search(r"\d{6,12}:[A-Za-z0-9_-]{20,}", _raw)
+TOKEN = _m.group(0) if _m else _raw.strip()
 if TOKEN.startswith("bot"):
     TOKEN = TOKEN[3:]
 CHAT_ID = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
@@ -327,7 +330,7 @@ def analyze(cfg, tf, state):
         buy_score >= 75 and breakout_up and (price > ma200 or h0 > 0)
     )
     setup_buy_div = (
-        bull_div and r < 45 and (price <= bb_low * 1.01 or price <= ma20 * 0.995)
+        bull_div and buy_score >= 70 and r < 45 and (price <= bb_low * 1.01 or price <= ma20 * 0.995)
     )
 
     if setup_buy_pullback or setup_buy_breakout or setup_buy_div:
@@ -335,7 +338,7 @@ def analyze(cfg, tf, state):
             return None
         state[key] = {"type": "BUY", "candle": candle_time, "time": datetime.utcnow().isoformat()}
         setup_name = "اصلاحی" if setup_buy_pullback else "شکست مقاومت 🚀" if setup_buy_breakout else "واگرایی مثبت 🔄"
-        sl = min(price - 1.5 * atr14, support * 0.998) if setup_buy_div else price - 1.5 * atr14
+        sl = price - 1.5 * atr14
         tp = price + 2.25 * atr14
         return (
             f"🟢 <b>خرید ({setup_name}) - {name} | {tf}</b>\n"
@@ -354,7 +357,7 @@ def analyze(cfg, tf, state):
         sell_score >= 75 and breakdown_down and (price < ma200 or h0 < 0)
     )
     setup_sell_div = (
-        bear_div and r > 55 and (price >= bb_up * 0.99 or price >= ma20 * 1.005)
+        bear_div and sell_score >= 70 and r > 55 and (price >= bb_up * 0.99 or price >= ma20 * 1.005)
     )
 
     if setup_sell_pullback or setup_sell_breakdown or setup_sell_div:
@@ -362,7 +365,7 @@ def analyze(cfg, tf, state):
             return None
         state[key] = {"type": "SELL", "candle": candle_time, "time": datetime.utcnow().isoformat()}
         setup_name = "اصلاحی" if setup_sell_pullback else "شکست حمایت 🚀" if setup_sell_breakdown else "واگرایی منفی 🔄"
-        sl = max(price + 1.5 * atr14, resistance * 1.002) if setup_sell_div else price + 1.5 * atr14
+        sl = price + 1.5 * atr14
         tp = price - 2.25 * atr14
         return (
             f"🔴 <b>فروش ({setup_name}) - {name} | {tf}</b>\n"
