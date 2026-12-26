@@ -7,7 +7,7 @@ TOKEN = (os.environ.get("TELEGRAM_TOKEN") or "").strip()
 if TOKEN.startswith("bot"):
     TOKEN = TOKEN[3:]
 CHAT_ID = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
-IS_MANUAL = True
+IS_MANUAL = False
 STATE_FILE = "state.json"
 
 ASSETS = [
