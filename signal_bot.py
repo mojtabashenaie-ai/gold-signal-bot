@@ -3,8 +3,10 @@ import json
 import requests
 from datetime import datetime
 
-TOKEN = os.environ.get("TELEGRAM_TOKEN")
-CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
+TOKEN = (os.environ.get("TELEGRAM_TOKEN") or "").strip()
+if TOKEN.startswith("bot"):
+    TOKEN = TOKEN[3:]
+CHAT_ID = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
 IS_MANUAL = True
 STATE_FILE = "state.json"
 
@@ -14,11 +16,11 @@ ASSETS = [
     {"name": "نفت", "type": "yahoo", "symbol": "CL=F", "timeframes": ["1h"]},
     {"name": "یورو/دلار", "type": "yahoo", "symbol": "EURUSD=X", "timeframes": ["15m", "1h"]},
     {"name": "پوند/دلار", "type": "yahoo", "symbol": "GBPUSD=X", "timeframes": ["15m", "1h"]},
-    {"name": "بیت‌کوین", "type": "binance", "symbol": "BTCUSDT", "timeframes": ["15m", "1h", "1d"]},
-    {"name": "اتریوم", "type": "binance", "symbol": "ETHUSDT", "timeframes": ["15m", "1h"]},
-    {"name": "سولانا", "type": "binance", "symbol": "SOLUSDT", "timeframes": ["15m", "1h"]},
-    {"name": "ریپل", "type": "binance", "symbol": "XRPUSDT", "timeframes": ["1h"]},
-    {"name": "BNB", "type": "binance", "symbol": "BNBUSDT", "timeframes": ["1h"]},
+    {"name": "بیت‌کوین", "type": "yahoo", "symbol": "BTC-USD", "timeframes": ["15m", "1h", "1d"]},
+    {"name": "اتریوم", "type": "yahoo", "symbol": "ETH-USD", "timeframes": ["15m", "1h"]},
+    {"name": "سولانا", "type": "yahoo", "symbol": "SOL-USD", "timeframes": ["15m", "1h"]},
+    {"name": "ریپل", "type": "yahoo", "symbol": "XRP-USD", "timeframes": ["1h"]},
+    {"name": "BNB", "type": "yahoo", "symbol": "BNB-USD", "timeframes": ["1h"]},
 ]
 
 def load_state():
@@ -39,13 +41,20 @@ def send_telegram(text):
     if not TOKEN or not CHAT_ID:
         print("Missing TELEGRAM_TOKEN or TELEGRAM_CHAT_ID")
         return
+    try:
+        chat_id_int = int(CHAT_ID)
+    except ValueError:
+        print("Chat ID is not valid integer:", CHAT_ID)
+        return
     url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     chunks = [text[i:i + 3900] for i in range(0, len(text), 3900)]
     for ch in chunks:
-        payload = {"chat_id": CHAT_ID, "text": ch, "parse_mode": "HTML", "disable_web_page_preview": True}
+        payload = {"chat_id": chat_id_int, "text": ch, "parse_mode": "HTML", "disable_web_page_preview": True}
         try:
             r = requests.post(url, json=payload, timeout=20)
             print("Telegram status:", r.status_code)
+            if r.status_code != 200:
+                print("Telegram response:", r.text)
         except Exception as e:
             print("Telegram error:", e)
 
@@ -66,18 +75,7 @@ def fetch_yahoo(symbol, interval="1h"):
             out.append((t, float(o), float(h), float(l), float(c), float(v) if v else 0.0))
     return out
 
-def fetch_binance(symbol, interval="1h", limit=300):
-    url = f"https://api.binance.com/api/v3/klines?symbol={symbol}&interval={interval}&limit={limit}"
-    r = requests.get(url, timeout=25)
-    data = r.json()
-    out = []
-    for row in data:
-        out.append((int(row[0]) // 1000, float(row[1]), float(row[2]), float(row[3]), float(row[4]), float(row[5])))
-    return out
-
 def get_data(cfg, interval):
-    if cfg["type"] == "binance":
-        return fetch_binance(cfg["symbol"], interval=interval, limit=300)
     return fetch_yahoo(cfg["symbol"], interval=interval)
 
 def ema(values, period):
