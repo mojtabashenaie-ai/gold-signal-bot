@@ -1,10 +1,11 @@
 name: Gold Signal Bot
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
+  # schedule:
+  #   - cron: "*/15 * * * *"
   workflow_dispatch:
   push:
+
 jobs:
   run-bot:
     runs-on: ubuntu-latest
