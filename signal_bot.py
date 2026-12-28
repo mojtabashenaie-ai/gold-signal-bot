@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import time
 import requests
 from datetime import datetime
 
@@ -12,18 +13,13 @@ if TOKEN.startswith("bot"):
 CHAT_ID = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
 IS_MANUAL = False
 STATE_FILE = "state.json"
+COOLDOWN_SECONDS = 6 * 3600  # قفل ۶ ساعته برای جلوگیری از سیگنال تکراری
 
+# فقط ۳ دارایی: انس طلا، بیت‌کوین، اتریوم | فقط تایم ۱ ساعته و روزانه
 ASSETS = [
-    {"name": "طلا", "type": "yahoo", "symbol": "GC=F", "timeframes": ["15m", "1h", "1d"]},
-    {"name": "نقره", "type": "yahoo", "symbol": "SI=F", "timeframes": ["15m", "1h"]},
-    {"name": "نفت", "type": "yahoo", "symbol": "CL=F", "timeframes": ["1h"]},
-    {"name": "یورو/دلار", "type": "yahoo", "symbol": "EURUSD=X", "timeframes": ["15m", "1h"]},
-    {"name": "پوند/دلار", "type": "yahoo", "symbol": "GBPUSD=X", "timeframes": ["15m", "1h"]},
-    {"name": "بیت‌کوین", "type": "yahoo", "symbol": "BTC-USD", "timeframes": ["15m", "1h", "1d"]},
-    {"name": "اتریوم", "type": "yahoo", "symbol": "ETH-USD", "timeframes": ["15m", "1h"]},
-    {"name": "سولانا", "type": "yahoo", "symbol": "SOL-USD", "timeframes": ["15m", "1h"]},
-    {"name": "ریپل", "type": "yahoo", "symbol": "XRP-USD", "timeframes": ["1h"]},
-    {"name": "BNB", "type": "yahoo", "symbol": "BNB-USD", "timeframes": ["1h"]},
+    {"name": "انس طلا جهانی", "type": "yahoo", "symbol": "GC=F", "timeframes": ["1h", "1d"]},
+    {"name": "بیت‌کوین", "type": "yahoo", "symbol": "BTC-USD", "timeframes": ["1h", "1d"]},
+    {"name": "اتریوم", "type": "yahoo", "symbol": "ETH-USD", "timeframes": ["1h", "1d"]},
 ]
 
 def load_state():
@@ -39,6 +35,14 @@ def save_state(state):
             json.dump(state, f)
     except Exception as e:
         print("State save error:", e)
+
+def fmt_price(v):
+    if abs(v) >= 1000:
+        return f"{v:.2f}"
+    elif abs(v) >= 10:
+        return f"{v:.3f}"
+    else:
+        return f"{v:.5f}"
 
 def send_telegram(text):
     if not TOKEN or not CHAT_ID:
@@ -56,13 +60,11 @@ def send_telegram(text):
         try:
             r = requests.post(url, json=payload, timeout=20)
             print("Telegram status:", r.status_code)
-            if r.status_code != 200:
-                print("Telegram response:", r.text)
         except Exception as e:
             print("Telegram error:", e)
 
 def fetch_yahoo(symbol, interval="1h"):
-    ranges = {"1m": "5d", "5m": "1mo", "15m": "1mo", "30m": "1mo", "1h": "3mo", "1d": "2y"}
+    ranges = {"1h": "3mo", "1d": "2y"}
     rng = ranges.get(interval, "3mo")
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval={interval}&range={rng}"
     headers = {"User-Agent": "Mozilla/5.0"}
@@ -77,9 +79,6 @@ def fetch_yahoo(symbol, interval="1h"):
             t = times[i] if i < len(times) else 0
             out.append((t, float(o), float(h), float(l), float(c), float(v) if v else 0.0))
     return out
-
-def get_data(cfg, interval):
-    return fetch_yahoo(cfg["symbol"], interval=interval)
 
 def ema(values, period):
     if not values:
@@ -156,37 +155,6 @@ def adx(highs, lows, closes, period=14):
     mdi = 100.0 * (sum(minus_dm[-period:]) / period) / atr_s
     return 100.0 * abs(pdi - mdi) / (pdi + mdi) if (pdi + mdi) != 0 else 0.0
 
-def find_pivots(highs, lows, left=3, right=3, lookback=90):
-    ph, pl = [], []
-    start = max(left, len(highs) - lookback)
-    end = len(highs) - right
-    for i in range(start, end):
-        window_h = highs[i - left:i + right + 1]
-        window_l = lows[i - left:i + right + 1]
-        if highs[i] == max(window_h):
-            ph.append((i, highs[i]))
-        if lows[i] == min(window_l):
-            pl.append((i, lows[i]))
-    return ph, pl
-
-def detect_divergence(closes, highs, lows, rsi_vals):
-    ph, pl = find_pivots(highs, lows, left=3, right=3, lookback=90)
-    bull_div = False
-    bear_div = False
-    if len(pl) >= 2:
-        i1, p1 = pl[-2]
-        i2, p2 = pl[-1]
-        if i2 - i1 >= 4 and p2 < p1 * 0.999 and rsi_vals[i2] > rsi_vals[i1] + 1.5:
-            if min(rsi_vals[i1], rsi_vals[i2]) < 45:
-                bull_div = True
-    if len(ph) >= 2:
-        i1, p1 = ph[-2]
-        i2, p2 = ph[-1]
-        if i2 - i1 >= 4 and p2 > p1 * 1.001 and rsi_vals[i2] < rsi_vals[i1] - 1.5:
-            if max(rsi_vals[i1], rsi_vals[i2]) > 55:
-                bear_div = True
-    return bull_div, bear_div
-
 def support_resistance(highs, lows, lookback=50):
     sub_h = highs[-lookback - 2:-2]
     sub_l = lows[-lookback - 2:-2]
@@ -195,14 +163,12 @@ def support_resistance(highs, lows, lookback=50):
     return max(sub_h), min(sub_l)
 
 def higher_trend(cfg, tf):
-    if tf == "15m":
-        htf = "1h"
-    elif tf == "1h":
+    if tf == "1h":
         htf = "1d"
     else:
-        return True, False, "روزانه (بدون فیلتر بالاتر)"
+        return True, False, "روزانه"
     try:
-        h = get_data(cfg, htf)[:-1]
+        h = fetch_yahoo(cfg["symbol"], interval=htf)[:-1]
         if len(h) < 55:
             return True, False, f"داده {htf} کم"
         cl = [x[4] for x in h]
@@ -217,17 +183,18 @@ def higher_trend(cfg, tf):
 
 def analyze(cfg, tf, state):
     name = cfg["name"]
-    data = get_data(cfg, tf)
+    data = fetch_yahoo(cfg["symbol"], interval=tf)
     if len(data) < 210:
         return None
 
+    # فقط کندل بسته‌شده
     closed = data[:-1]
     live_price = data[-1][4]
-    candle_time = closed[-1][0]
 
-    closes = [x[4] for x in closed]
+    opens = [x[1] for x in closed]
     highs = [x[2] for x in closed]
     lows = [x[3] for x in closed]
+    closes = [x[4] for x in closed]
     vols = [x[5] for x in closed]
 
     e20 = ema(closes, 20)
@@ -240,8 +207,6 @@ def analyze(cfg, tf, state):
     adx14 = adx(highs, lows, closes, 14)
 
     resistance, support = support_resistance(highs, lows, lookback=50)
-    bull_div, bear_div = detect_divergence(closes, highs, lows, rsi14)
-
     daily_up, daily_down, htf_label = higher_trend(cfg, tf)
 
     price = closes[-1]
@@ -250,15 +215,20 @@ def analyze(cfg, tf, state):
     r = rsi14[-1]
     h0, h1_prev = hist[-1], hist[-2]
     avg_vol = sum(vols[-20:]) / 20 if len(vols) >= 20 else 0
-    vol_ok = vols[-1] > avg_vol if avg_vol > 0 else True
+    vol_ok = (avg_vol > 0 and vols[-1] > avg_vol)
+    bull_candle = closes[-1] > opens[-1]
+    bear_candle = closes[-1] < opens[-1]
+    macd_rising = h0 > h1_prev
+    macd_falling = h0 < h1_prev
 
-    breakout_up = price > resistance and prev_close <= resistance and vol_ok
-    breakdown_down = price < support and prev_close >= support and vol_ok
+    # بافر 0.3 درصدی برای شکست معتبر
+    breakout_up = price > resistance * 1.003 and prev_close <= resistance and vol_ok and bull_candle
+    breakdown_down = price < support * 0.997 and prev_close >= support and vol_ok and bear_candle
 
     buy_score = 0
     buy_reasons = []
     if price > ma200 and ma50 > ma200:
-        buy_score += 20
+        buy_score += 25
         buy_reasons.append("روند صعودی ✅")
     if daily_up:
         buy_score += 15
@@ -269,23 +239,20 @@ def analyze(cfg, tf, state):
     if r > 50:
         buy_score += 10
         buy_reasons.append(f"RSI={r:.1f} ✅")
-    if h0 > 0:
-        buy_score += 10
-        buy_reasons.append("MACD+ ✅")
+    if h0 > 0 and macd_rising:
+        buy_score += 15
+        buy_reasons.append("MACD+ صعودی ✅")
     if vol_ok:
         buy_score += 10
         buy_reasons.append("حجم بالا ✅")
     if adx14 >= 20:
         buy_score += 5
         buy_reasons.append(f"ADX={adx14:.1f} ✅")
-    if bull_div:
-        buy_score += 10
-        buy_reasons.append("واگرایی مثبت 🔄")
 
     sell_score = 0
     sell_reasons = []
     if price < ma200 and ma50 < ma200:
-        sell_score += 20
+        sell_score += 25
         sell_reasons.append("روند نزولی ✅")
     if daily_down:
         sell_score += 15
@@ -296,85 +263,83 @@ def analyze(cfg, tf, state):
     if r < 50:
         sell_score += 10
         sell_reasons.append(f"RSI={r:.1f} ✅")
-    if h0 < 0:
-        sell_score += 10
-        sell_reasons.append("MACD- ✅")
+    if h0 < 0 and macd_falling:
+        sell_score += 15
+        sell_reasons.append("MACD- نزولی ✅")
     if vol_ok:
         sell_score += 10
         sell_reasons.append("حجم بالا ✅")
     if adx14 >= 20:
         sell_score += 5
         sell_reasons.append(f"ADX={adx14:.1f} ✅")
-    if bear_div:
-        sell_score += 10
-        sell_reasons.append("واگرایی منفی 🔄")
 
-    key = f"{cfg['symbol']}|{tf}"
-    last_sent = state.get(key, {})
+    key = f"{cfg['symbol']}|{tf}|"
+    now_ts = time.time()
 
     if IS_MANUAL:
         return (
             f"🔔 <b>{name} | {tf}</b>\n"
-            f"قیمت: <b>{live_price:.2f}</b> (بسته: {price:.2f})\n"
-            f"حمایت: {support:.2f} | مقاومت: {resistance:.2f}\n"
+            f"قیمت: <b>{fmt_price(live_price)}</b> (بسته: {fmt_price(price)})\n"
+            f"حمایت: {fmt_price(support)} | مقاومت: {fmt_price(resistance)}\n"
             f"RSI: {r:.1f} | MACD: {h0:.3f} | ADX: {adx14:.1f}\n"
-            f"امتیاز خرید: {buy_score}/100 | فروش: {sell_score}/100\n"
-            f"واگرایی: {'مثبت 🔄' if bull_div else 'منفی 🔄' if bear_div else 'ندارد'}"
+            f"امتیاز خرید: {buy_score}/100 | فروش: {sell_score}/100"
         )
 
-    setup_buy_pullback = (
-        buy_score >= 80 and (price > ma200 and ma50 > ma200)
-        and (price <= ma20 or price <= bb_low) and h0 > 0
+    # شرط خرید مطمئن
+    setup_buy = (
+        buy_score >= 80
+        and (price > ma200 and ma50 > ma200)
+        and (price <= ma20 or price <= bb_low or breakout_up)
+        and h0 > 0 and macd_rising
+        and (bull_candle or breakout_up)
     )
-    setup_buy_breakout = (
-        buy_score >= 75 and breakout_up and (price > ma200 or h0 > 0)
-    )
-    setup_buy_div = (
-        bull_div and buy_score >= 70 and r < 45 and (price <= bb_low * 1.01 or price <= ma20 * 0.995)
-    )
+    if setup_buy:
+        last = state.get(key + "BUY", 0)
+        if now_ts - last < COOLDOWN_SECONDS:
+            print(f"Cooldown active for {name} {tf} BUY")
+        else:
+            state[key + "BUY"] = now_ts
+            sl = price - 1.5 * atr14
+            tp = price + 2.25 * atr14
+            setup_name = "شکست مقاومت 🚀" if breakout_up else "اصلاحی"
+            return (
+                f"🟢 <b>خرید ({setup_name}) - {name} | {tf}</b>\n"
+                f"امتیاز: <b>{buy_score}/100</b>\n"
+                f"ورود: <b>{fmt_price(price)}</b>\n"
+                f"حد ضرر: <b>{fmt_price(sl)}</b>\n"
+                f"حد سود: <b>{fmt_price(tp)}</b>\n"
+                f"حمایت/مقاومت: {fmt_price(support)} / {fmt_price(resistance)}\n"
+                f"{' | '.join(buy_reasons)}\n"
+                f"⚠️ ریسک هر معامله حداکثر ۱٪ حساب سنت."
+            )
 
-    if setup_buy_pullback or setup_buy_breakout or setup_buy_div:
-        if last_sent.get("type") == "BUY" and last_sent.get("candle") == candle_time:
-            return None
-        state[key] = {"type": "BUY", "candle": candle_time, "time": datetime.utcnow().isoformat()}
-        setup_name = "اصلاحی" if setup_buy_pullback else "شکست مقاومت 🚀" if setup_buy_breakout else "واگرایی مثبت 🔄"
-        sl = price - 1.5 * atr14
-        tp = price + 2.25 * atr14
-        return (
-            f"🟢 <b>خرید ({setup_name}) - {name} | {tf}</b>\n"
-            f"امتیاز: <b>{buy_score}/100</b>\n"
-            f"ورود: <b>{price:.2f}</b>\nحد ضرر: <b>{sl:.2f}</b>\nحد سود: <b>{tp:.2f}</b>\n"
-            f"حمایت/مقاومت: {support:.2f} / {resistance:.2f}\n"
-            f"{' | '.join(buy_reasons)}\n"
-            f"⚠️ ریسک هر معامله حداکثر ۱٪ حساب سنت."
-        )
-
-    setup_sell_pullback = (
-        sell_score >= 80 and (price < ma200 and ma50 < ma200)
-        and (price >= ma20 or price >= bb_up) and h0 < 0
+    # شرط فروش مطمئن
+    setup_sell = (
+        sell_score >= 80
+        and (price < ma200 and ma50 < ma200)
+        and (price >= ma20 or price >= bb_up or breakdown_down)
+        and h0 < 0 and macd_falling
+        and (bear_candle or breakdown_down)
     )
-    setup_sell_breakdown = (
-        sell_score >= 75 and breakdown_down and (price < ma200 or h0 < 0)
-    )
-    setup_sell_div = (
-        bear_div and sell_score >= 70 and r > 55 and (price >= bb_up * 0.99 or price >= ma20 * 1.005)
-    )
-
-    if setup_sell_pullback or setup_sell_breakdown or setup_sell_div:
-        if last_sent.get("type") == "SELL" and last_sent.get("candle") == candle_time:
-            return None
-        state[key] = {"type": "SELL", "candle": candle_time, "time": datetime.utcnow().isoformat()}
-        setup_name = "اصلاحی" if setup_sell_pullback else "شکست حمایت 🚀" if setup_sell_breakdown else "واگرایی منفی 🔄"
-        sl = price + 1.5 * atr14
-        tp = price - 2.25 * atr14
-        return (
-            f"🔴 <b>فروش ({setup_name}) - {name} | {tf}</b>\n"
-            f"امتیاز: <b>{sell_score}/100</b>\n"
-            f"ورود: <b>{price:.2f}</b>\nحد ضرر: <b>{sl:.2f}</b>\nحد سود: <b>{tp:.2f}</b>\n"
-            f"حمایت/مقاومت: {support:.2f} / {resistance:.2f}\n"
-            f"{' | '.join(sell_reasons)}\n"
-            f"⚠️ ریسک هر معامله حداکثر ۱٪ حساب سنت."
-        )
+    if setup_sell:
+        last = state.get(key + "SELL", 0)
+        if now_ts - last < COOLDOWN_SECONDS:
+            print(f"Cooldown active for {name} {tf} SELL")
+        else:
+            state[key + "SELL"] = now_ts
+            sl = price + 1.5 * atr14
+            tp = price - 2.25 * atr14
+            setup_name = "شکست حمایت 🚀" if breakdown_down else "اصلاحی"
+            return (
+                f"🔴 <b>فروش ({setup_name}) - {name} | {tf}</b>\n"
+                f"امتیاز: <b>{sell_score}/100</b>\n"
+                f"ورود: <b>{fmt_price(price)}</b>\n"
+                f"حد ضرر: <b>{fmt_price(sl)}</b>\n"
+                f"حد سود: <b>{fmt_price(tp)}</b>\n"
+                f"حمایت/مقاومت: {fmt_price(support)} / {fmt_price(resistance)}\n"
+                f"{' | '.join(sell_reasons)}\n"
+                f"⚠️ ریسک هر معامله حداکثر ۱٪ حساب سنت."
+            )
 
     return None
 
@@ -389,11 +354,7 @@ def main():
                     messages.append(res)
             except Exception as e:
                 print("Error on", cfg["name"], tf, e)
-                if IS_MANUAL:
-                    messages.append(f"⚠️ خطا {cfg['name']} {tf}: {e}")
 
-    if IS_MANUAL and not messages:
-        messages.append("✅ ربات فعال است اما سیگنال جدیدی نیست.")
     save_state(state)
     if messages:
         send_telegram("\n\n────────────\n\n".join(messages))
